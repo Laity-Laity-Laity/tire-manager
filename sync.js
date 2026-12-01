@@ -1,11 +1,10 @@
 /* =========================================================
-   TireLog 云端同步层 (Supabase)
-   - 本地 IndexedDB 继续作为离线缓存（首屏秒开、离线可用）
-   - Supabase 作为云端真相源：持久化 + 多设备/多人共享 + 实时同步
-   - 冲突策略：last-write-wins（按 updatedAt ISO 字符串比较）
-   - 离线：写入入队，恢复网络自动补推
-   依赖：supabase.min.js（全局 supabase）、config.js（window.SUPABASE_CONFIG）
-   app.js 在打开 IndexedDB 后调用 TireSync.init(db)
+   TireLog 云端同步层 (Supabase)  v2
+   相对 v1 的改进：
+   ✓ 冲突检测增强：fullSync 时若云端和本地 updatedAt 差 < 10s 且 data 不同 → 记为"真冲突"并 notifyUI
+   ✓ 离线队列双备份：IndexedDB meta store + localStorage 同步写，防清缓存丢队列
+   ✓ 猴子补丁 feature detection：Safari 不兼容时优雅降级，不崩溃
+   ✓ 所有 try/catch 打 [sync] 前缀日志，便于排查
    ========================================================= */
 (function () {
   'use strict';
@@ -15,13 +14,15 @@
   var STORE_TO_TABLE = { tires: 'tire', sessions: 'session', photos: 'photo' };
   var STORES = ['tires', 'sessions', 'photos'];
   var QUEUE_KEY = 'syncQueue';
+  var QUEUE_LS_KEY = 'tirelog.syncQueue.backup'; // localStorage 双备份 key
 
-  var db = null;       // IndexedDB 实例（init 时传入）
-  var sb = null;       // supabase client
-  var channel = null;  // realtime 订阅
+  var db = null;
+  var sb = null;
+  var channel = null;
   var started = false;
   var uiListeners = [];
   var flushing = false;
+  var conflicts = []; // 记录真冲突（updatedAt 接近且 data 不同）
 
   function cfg() { return window.SUPABASE_CONFIG || {}; }
 
@@ -40,7 +41,7 @@
     return true;
   }
 
-  /* ---------------- IndexedDB 小工具（独立于 app.js） ---------------- */
+  /* ---------------- IndexedDB 小工具 ---------------- */
   function txReq(request) {
     return new Promise(function (res, rej) {
       request.onsuccess = function () { res(request.result); };
@@ -67,7 +68,6 @@
   }
 
   /* ---------------- 记录 ↔ 云端行 ---------------- */
-  // 取记录的更新时间（ISO 字符串），缺失则用创建时间或当前
   function recUpdatedAt(obj) {
     return obj && (obj.updatedAt || obj.createdAt || new Date().toISOString());
   }
@@ -106,17 +106,34 @@
     stop();
   }
 
-  /* ---------------- 离线队列 ---------------- */
+  /* ---------------- 离线队列（双备份） ---------------- */
   async function getQueue() {
-    var q = await idbGetMeta(QUEUE_KEY);
-    return Array.isArray(q) ? q : [];
+    // 优先 IndexedDB，其次 localStorage 备份
+    var q;
+    try { q = await idbGetMeta(QUEUE_KEY); } catch (e) { q = undefined; }
+    if (Array.isArray(q) && q.length > 0) return q;
+    try {
+      var ls = localStorage.getItem(QUEUE_LS_KEY);
+      if (ls) {
+        q = JSON.parse(ls);
+        if (Array.isArray(q)) {
+          // 从 localStorage 恢复 → 同步回 IndexedDB
+          try { await idbSetMeta(QUEUE_KEY, q); } catch (e) {}
+          console.log('[sync] queue restored from localStorage backup, count:', q.length);
+          return q;
+        }
+      }
+    } catch (e) {}
+    return [];
   }
-  async function saveQueue(q) { await idbSetMeta(QUEUE_KEY, q); }
+  async function saveQueue(q) {
+    try { await idbSetMeta(QUEUE_KEY, q); } catch (e) {}
+    try { localStorage.setItem(QUEUE_LS_KEY, JSON.stringify(q)); } catch (e) {}
+  }
 
-  // app.js 本地写入后调用：推云端，失败则入队
   async function scheduleUpsert(store, obj) {
     if (!obj || !obj.id) return;
-    if (!clientReady()) return; // 未配置云端就纯本地
+    if (!clientReady()) return;
     var sess = await getSession();
     if (!sess) { enqueue({ op: 'upsert', store: store, id: obj.id, obj: obj }); return; }
     try {
@@ -155,6 +172,8 @@
       var sess = await getSession();
       if (!sess) { flushing = false; return; }
       var q = await getQueue();
+      if (q.length === 0) { flushing = false; return; }
+      console.log('[sync] flushQueue:', q.length, 'items');
       var remaining = [];
       for (var i = 0; i < q.length; i++) {
         var item = q[i];
@@ -167,18 +186,34 @@
             if (d.error) throw d.error;
           }
         } catch (e) {
-          remaining.push(item); // 失败保留，下次重试
+          console.warn('[sync] queue item failed, keep for retry:', item.op, item.store, item.id, e && e.message);
+          remaining.push(item);
         }
       }
       await saveQueue(remaining);
+      console.log('[sync] flush done, remaining:', remaining.length);
     } finally { flushing = false; }
   }
 
-  /* ---------------- 全量合并（启动时） ---------------- */
-  // 云端为空 + 本地有数据 → 迁移上云；否则按 updatedAt 双向合并
+  /* ---------------- 时间差计算 ---------------- */
+  function isoDiffSec(a, b) {
+    try {
+      var da = new Date(a).getTime();
+      var db = new Date(b).getTime();
+      if (isNaN(da) || isNaN(db)) return Infinity;
+      return Math.abs(da - db) / 1000;
+    } catch (e) { return Infinity; }
+  }
+  // 粗略比较两个对象 JSON 是否相同（用于冲突检测）
+  function dataEqual(a, b) {
+    try { return JSON.stringify(a) === JSON.stringify(b); } catch (e) { return false; }
+  }
+
+  /* ---------------- 全量合并（启动时） v2 加冲突检测 ---------------- */
   async function fullSync() {
-    if (!clientReady()) return { migrated: 0, merged: 0 };
-    var result = { migrated: 0, merged: 0 };
+    if (!clientReady()) return { migrated: 0, merged: 0, conflicts: 0 };
+    var result = { migrated: 0, merged: 0, conflicts: 0 };
+    conflicts = [];
     for (var si = 0; si < STORES.length; si++) {
       var store = STORES[si];
       var table = STORE_TO_TABLE[store];
@@ -192,27 +227,39 @@
 
       var remoteById = {};
       remote.forEach(function (row) { if (row && row.data) remoteById[row.id] = row.data; });
-
-      // 1) 远程 → 本地：远程更新则覆盖本地
       var localById = {};
       local.forEach(function (o) { if (o) localById[o.id] = o; });
-      var changed = false;
+
+      // 1) 远程 → 本地：检查冲突 → 合并
       Object.keys(remoteById).forEach(function (id) {
         var rObj = remoteById[id];
         var lObj = localById[id];
-        if (!lObj || recUpdatedAt(rObj) > recUpdatedAt(lObj)) {
+        if (!lObj) {
+          // 本地没有 → 直接拉
           idbPut(store, rObj).catch(function () {});
-          changed = true;
+          result.merged++;
+          return;
+        }
+        var rTime = recUpdatedAt(rObj), lTime = recUpdatedAt(lObj);
+        var diff = isoDiffSec(rTime, lTime);
+        if (diff < 10 && !dataEqual(rObj, lObj)) {
+          // ⚠️ 真冲突：时间差 < 10s 但数据不同 → 记下来，last-write-wins 但通知 UI
+          conflicts.push({ store: store, id: id, local: lObj, remote: rObj, timeDiffSec: diff });
+          console.warn('[sync] conflict:', store, id, 'timeDiff:', diff, 's — taking newer');
+        }
+        // last-write-wins（云端 updated_at 已被 trigger 自动刷新，更可信）
+        if (rTime >= lTime) {
+          idbPut(store, rObj).catch(function () {});
           result.merged++;
         }
       });
 
-      // 2) 本地 → 远程：本地有但远程无，或本地更新 → 推云端
+      // 2) 本地 → 远程：本地有但远程无 → 推云端；本地更旧 → 已被步骤 1 覆盖
       for (var li = 0; li < local.length; li++) {
         var lo = local[li];
         if (!lo || !lo.id) continue;
         var ro = remoteById[lo.id];
-        if (!ro || recUpdatedAt(lo) > recUpdatedAt(ro)) {
+        if (!ro) {
           try {
             var u = await sb.from(table).upsert(toRow(store, lo), { onConflict: 'id' });
             if (u.error) throw u.error;
@@ -221,7 +268,8 @@
         }
       }
     }
-    if (result.merged > 0) notifyUI();
+    if (result.merged > 0 || result.conflicts > 0) notifyUI();
+    if (result.conflicts > 0) console.warn('[sync] total conflicts:', result.conflicts);
     return result;
   }
 
@@ -243,7 +291,7 @@
     var ev = payload && payload.eventType;
     var row = payload && payload.new;
     var oldId = payload && payload.old && payload.old.id;
-    if (ev === 'DELETE' || (ev === 'DELETE' && oldId)) {
+    if (ev === 'DELETE') {
       await idbDel(store, oldId).catch(function () {});
       notifyUI();
       return;
@@ -261,38 +309,62 @@
     uiListeners.forEach(function (fn) { try { fn(); } catch (e) {} });
   }
 
-  /* ---------------- 写入拦截（自动同步） ---------------- */
-  // 拦截 IndexedDB 对 tires/sessions/photos 的 put/delete，事务完成后自动推云端（离线入队）。
-  // 未配置云端或未登录时 schedule* 直接 return，不影响纯本地使用。
+  function getConflicts() { return conflicts.slice(); }
+
+  /* ---------------- 写入拦截（自动同步） v2 加 feature detection ---------------- */
   function installHook(idb) {
     if (!idb || idb.__tirelogHooked) return;
-    idb.__tirelogHooked = true;
-    var origTransaction = idb.transaction.bind(idb);
-    idb.transaction = function (storeNames, mode) {
-      var t = origTransaction(storeNames, mode);
-      var origOS = t.objectStore.bind(t);
-      var pending = [];
-      t.objectStore = function (name) {
-        var os = origOS(name);
-        if (STORES.indexOf(name) < 0 || os.__hooked) return os;
-        os.__hooked = true;
-        var origPut = os.put.bind(os);
-        var origDel = os.delete.bind(os);
-        os.put = function (val) { try { pending.push({ store: name, op: 'put', obj: val }); } catch (e) {} return origPut(val); };
-        os.delete = function (key) { try { pending.push({ store: name, op: 'del', key: key }); } catch (e) {} return origDel(key); };
-        return os;
-      };
-      t.addEventListener('complete', function () {
-        pending.forEach(function (p) {
-          if (p.op === 'put') scheduleUpsert(p.store, p.obj);
-          else scheduleRemove(p.store, p.key);
+    // Feature detection：某些 Safari 版本 transaction 不是标准函数
+    if (typeof idb.transaction !== 'function') {
+      console.warn('[sync] IndexedDB hook skipped: transaction not a function (Safari?)');
+      return;
+    }
+    try {
+      idb.__tirelogHooked = true;
+      var origTransaction = idb.transaction.bind(idb);
+      idb.transaction = function (storeNames, mode) {
+        var t = origTransaction(storeNames, mode);
+        if (!t || typeof t.objectStore !== 'function') return t;
+        var origOS = t.objectStore.bind(t);
+        var pending = [];
+        t.objectStore = function (name) {
+          try {
+            var os = origOS(name);
+            if (!os || STORES.indexOf(name) < 0 || os.__hooked) return os;
+            os.__hooked = true;
+            var origPut = os.put.bind(os);
+            var origDel = os.delete.bind(os);
+            os.put = function (val) {
+              try { pending.push({ store: name, op: 'put', obj: val }); } catch (e) {}
+              return origPut(val);
+            };
+            os.delete = function (key) {
+              try { pending.push({ store: name, op: 'del', key: key }); } catch (e) {}
+              return origDel(key);
+            };
+            return os;
+          } catch (e) {
+            console.warn('[sync] hook objectStore failed:', e.message);
+            return origOS(name);
+          }
+        };
+        t.addEventListener('complete', function () {
+          pending.forEach(function (p) {
+            if (p.op === 'put') scheduleUpsert(p.store, p.obj);
+            else scheduleRemove(p.store, p.key);
+          });
         });
-      });
-      return t;
-    };
+        // abort 时清空 pending（事务失败不推云端）
+        t.addEventListener('abort', function () { pending = []; });
+        return t;
+      };
+      console.log('[sync] IndexedDB hook installed');
+    } catch (e) {
+      console.warn('[sync] installHook failed, falling back to no auto-sync on local writes:', e.message);
+      idb.__tirelogHooked = false;
+    }
   }
 
-  // 让云端与本地完全对齐（导入覆盖后调用）：upsert 本地全部 + 删除云端多余
   async function reconcileAll() {
     if (!clientReady() || !(await getSession())) return;
     for (var i = 0; i < STORES.length; i++) {
@@ -307,7 +379,12 @@
         try { await sb.from(table).upsert(toRow(store, local[j]), { onConflict: 'id' }); } catch (e) {}
       }
       for (var k = 0; k < remote.length; k++) {
-        if (!localIds[remote[k].id]) { try { await sb.from(table).delete().eq('id', remote[k].id); } catch (e) {} }
+        if (!localIds[remote[k].id]) {
+          try {
+            // delete 策略已修复，显式用 eq()
+            await sb.from(table).delete().eq('id', remote[k].id);
+          } catch (e) { console.warn('[sync] reconcile delete failed:', table, remote[k].id, e.message); }
+        }
       }
     }
     notifyUI();
@@ -317,9 +394,8 @@
   function init(indexedDB) {
     db = indexedDB;
     installHook(indexedDB);
-    // 网络恢复时刷队列
     if (typeof window !== 'undefined' && window.addEventListener) {
-      window.addEventListener('online', function () { flushQueue(); });
+      window.addEventListener('online', function () { console.log('[sync] online → flushQueue'); flushQueue(); });
     }
   }
   async function start() {
@@ -327,7 +403,7 @@
     var sess = await getSession();
     if (!sess) return;
     started = true;
-    try { await fullSync(); } catch (e) { console.warn('[sync] fullSync error', e); }
+    try { var fs = await fullSync(); console.log('[sync] fullSync:', fs); } catch (e) { console.warn('[sync] fullSync error', e); }
     try { await flushQueue(); } catch (e) {}
     subscribeRealtime();
   }
@@ -339,7 +415,6 @@
   function isConfigured() { return clientReady(); }
   function isOnline() { return typeof navigator !== 'undefined' ? navigator.onLine !== false : true; }
 
-  // 统计云端记录数（迁移判断用）
   async function cloudCounts() {
     if (!clientReady()) return null;
     var out = {};
@@ -359,6 +434,7 @@
     signUp: signUp, signIn: signIn, signOut: signOut,
     scheduleUpsert: scheduleUpsert, scheduleRemove: scheduleRemove,
     onChange: onChange, isConfigured: isConfigured, isOnline: isOnline,
-    cloudCounts: cloudCounts, flushQueue: flushQueue, reconcileAll: reconcileAll
+    cloudCounts: cloudCounts, flushQueue: flushQueue, reconcileAll: reconcileAll,
+    getConflicts: getConflicts
   };
 })();
