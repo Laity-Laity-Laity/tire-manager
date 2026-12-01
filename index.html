@@ -34,9 +34,27 @@ html,body{background:#0B0B0C}
 @-webkit-keyframes splash-bounce{0%,80%,100%{-webkit-transform:translateY(0);opacity:.3}40%{-webkit-transform:translateY(-6px);opacity:1}}
 @media (prefers-reduced-motion:reduce){.splash-tire,.splash-dots i{animation:none!important;-webkit-animation:none!important}}
 </style>
+<style id="auth-style">
+.auth-view{position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;background:#0B0B0C;padding:24px}
+[data-theme="light"] .auth-view{background:#F4F1EA}
+.auth-card{width:100%;max-width:340px;background:#15130f;border:1px solid #2a2418;border-radius:18px;padding:32px 24px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+[data-theme="light"] .auth-card{background:#fff;border-color:#e0d8c6;box-shadow:0 20px 60px rgba(0,0,0,.12)}
+.auth-logo{font-family:ui-monospace,Menlo,monospace;font-weight:800;letter-spacing:4px;font-size:26px;color:#D4A017;text-align:center}
+.auth-tag{text-align:center;color:#8a7e63;font-size:12px;letter-spacing:1px;margin:4px 0 22px}
+.auth-tabs{display:flex;gap:8px;margin-bottom:16px}
+.auth-tab{flex:1;background:transparent;border:1px solid #2a2418;color:#8a7e63;padding:10px;border-radius:10px;font-size:14px;cursor:pointer}
+.auth-tab.on{background:#D4A017;color:#1a1208;border-color:#D4A017;font-weight:600}
+.auth-input{width:100%;box-sizing:border-box;background:#0e0c08;border:1px solid #2a2418;color:#f0e6d0;border-radius:10px;padding:12px 14px;font-size:15px;margin-bottom:12px;outline:none}
+.auth-input:focus{border-color:#D4A017}
+[data-theme="light"] .auth-input{background:#f7f3e9;color:#1a1a1c}
+.auth-submit{width:100%;background:linear-gradient(135deg,#D4A017,#b8860b);color:#1a1208;border:none;border-radius:10px;padding:13px;font-size:15px;font-weight:700;cursor:pointer;margin-top:4px}
+.auth-submit:active{transform:scale(.98)}
+.auth-msg{min-height:18px;font-size:12px;color:#e06363;text-align:center;margin-top:10px}
+.auth-foot{text-align:center;color:#5a5040;font-size:11px;margin-top:14px;line-height:1.5}
+</style>
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="styles.css?v=15">
+<link rel="stylesheet" href="styles.css?v=17">
 </head>
 <body>
 <div id="splash" aria-hidden="true">
@@ -104,12 +122,13 @@ html,body{background:#0B0B0C}
         <button class="btn" id="btn-import">选择备份文件</button>
       </div>
       <button class="btn danger" id="btn-clear">清空本机数据</button>
+      <button class="btn" id="btn-logout" hidden>退出登录</button>
     </div>
     <div class="tip" id="tip-storage"></div>
     <div class="tip" id="tip-backup"></div>
     <div class="tip">
       <b>数据在哪里？</b><br>
-      全部存在这台手机的浏览器里，不经过任何服务器。清理 Safari 数据或删除 App 会丢失记录，赛前赛后点一次「导出备份」，文件会存到手机的"文件"App，可以再存进 iCloud Drive。
+      数据同时保存在本机（离线可用）和云端（登录后自动备份、多设备同步）。换设备或重装 App 后登录同一账号即可恢复。也可用「导出备份」存一份 ZIP 到手机文件。
     </div>
     <div class="tip">
       <b>扫码</b><br>
@@ -193,8 +212,27 @@ html,body{background:#0B0B0C}
   <code id="boot-msg"></code>
 </div>
 
+<div class="auth-view" id="auth-view" hidden>
+  <div class="auth-card">
+    <div class="auth-logo">GSPEED</div>
+    <div class="auth-tag">轮胎档案 · 云端同步</div>
+    <div class="auth-tabs">
+      <button type="button" class="auth-tab on" data-mode="login">登录</button>
+      <button type="button" class="auth-tab" data-mode="signup">注册</button>
+    </div>
+    <input class="auth-input" id="auth-email" type="email" placeholder="邮箱" autocomplete="email" inputmode="email">
+    <input class="auth-input" id="auth-password" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password">
+    <button type="button" class="auth-submit" id="auth-submit">登录</button>
+    <div class="auth-msg" id="auth-msg"></div>
+    <div class="auth-foot">登录后数据自动备份到云端，支持多设备同步</div>
+  </div>
+</div>
+
+<script src="vendor/supabase.min.js"></script>
+<script src="config.js?v=17"></script>
+<script src="sync.js?v=17"></script>
 <script src="vendor/jszip.min.js"></script>
 <script src="vendor/html5-qrcode.min.js"></script>
-<script src="app.js?v=15"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>

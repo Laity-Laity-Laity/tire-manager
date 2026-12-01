@@ -1457,6 +1457,7 @@ async function importFile(file, mode) {
     if (mode === 'replace') {
       if (!(await askConfirm(`覆盖本机现有 ${state.tires.length} 套档案、${state.sessions.length} 条记录？原数据会被替换。`))) return;
       await bulkReplace(payload, { clearMeta: true });
+      if (window.TireSync) TireSync.reconcileAll().catch(() => {}); // 覆盖后让云端对齐本地
       toast('已覆盖恢复');
     } else {
       const r = await bulkMerge(payload);
@@ -1639,6 +1640,7 @@ function bind() {
   $('#confirm-cancel').onclick = () => closeConfirm(false);
   $('#confirm-ok').onclick = () => closeConfirm(true);
   $('#confirm-overlay').onclick = e => { if (e.target.id === 'confirm-overlay') closeConfirm(false); };
+  bindAuth();
 }
 
 /* ---------------- 启动 ---------------- */
@@ -1690,6 +1692,78 @@ function initTheme() {
   });
 }
 
+/* ---------------- 云端登录（Supabase） ---------------- */
+let authMode = 'login';
+function showAuth() {
+  const v = document.getElementById('auth-view'); if (v) v.hidden = false;
+  const lo = document.getElementById('btn-logout'); if (lo) lo.hidden = true;
+}
+function hideAuth() {
+  const v = document.getElementById('auth-view'); if (v) v.hidden = true;
+  const lo = document.getElementById('btn-logout'); if (lo) lo.hidden = false;
+}
+function setAuthMsg(m, isError) {
+  const el = document.getElementById('auth-msg');
+  if (el) { el.textContent = m || ''; el.style.color = isError ? '#e06363' : '#7fb069'; }
+}
+function bindAuth() {
+  document.querySelectorAll('.auth-tab').forEach(b => {
+    b.onclick = () => {
+      authMode = b.dataset.mode;
+      document.querySelectorAll('.auth-tab').forEach(x => x.classList.toggle('on', x === b));
+      const sb = document.getElementById('auth-submit');
+      if (sb) sb.textContent = authMode === 'login' ? '登录' : '注册';
+      setAuthMsg('');
+    };
+  });
+  const sb = document.getElementById('auth-submit'); if (sb) sb.onclick = authSubmit;
+  const pw = document.getElementById('auth-password');
+  if (pw) pw.addEventListener('keydown', e => { if (e.key === 'Enter') authSubmit(); });
+  const lo = document.getElementById('btn-logout');
+  if (lo) lo.onclick = async () => { if (window.TireSync) await TireSync.signOut(); showAuth(); };
+}
+async function authSubmit() {
+  if (!window.TireSync || !TireSync.isConfigured()) { setAuthMsg('云端未配置：请先在 config.js 填入 Supabase 信息', true); return; }
+  const email = (document.getElementById('auth-email').value || '').trim();
+  const password = document.getElementById('auth-password').value || '';
+  if (!email || !password) { setAuthMsg('请填写邮箱和密码', true); return; }
+  if (password.length < 6) { setAuthMsg('密码至少 6 位', true); return; }
+  setAuthMsg(authMode === 'login' ? '登录中…' : '注册中…', false);
+  try {
+    if (authMode === 'signup') {
+      await TireSync.signUp(email, password);
+      try { await TireSync.signIn(email, password); await afterLogin(); }
+      catch (e) { setAuthMsg('注册成功，请先到邮箱点击验证链接，再回来登录', true); }
+    } else {
+      await TireSync.signIn(email, password);
+      await afterLogin();
+    }
+  } catch (e) {
+    let m = e && e.message ? e.message : '操作失败';
+    if (/Email not confirmed/i.test(m)) m = '请先到邮箱点击验证链接';
+    else if (/Invalid login credentials/i.test(m)) m = '邮箱或密码错误';
+    else if (/already registered/i.test(m)) m = '该邮箱已注册，请直接登录';
+    setAuthMsg(m, true);
+  }
+}
+async function afterLogin() {
+  hideAuth();
+  if (window.TireSync) { try { await TireSync.start(); } catch (e) { console.warn('[sync] start error', e); } }
+  await reload();
+  goList();
+  hideSplash();
+}
+async function enterAppOrAuth() {
+  if (window.TireSync && TireSync.isConfigured()) {
+    TireSync.onAuthChange(async s => { if (s) { await afterLogin(); } else { showAuth(); } });
+    let sess = null;
+    try { sess = await TireSync.getSession(); } catch (e) {}
+    if (sess) { await afterLogin(); return; }
+  }
+  showAuth();
+  hideSplash();
+}
+
 (async function init() {
   initTheme();
   try {
@@ -1698,10 +1772,10 @@ function initTheme() {
     setupEdgeBack();
     setupViewport();
     db = await openDB();
-    await reload();
+    if (window.TireSync) { TireSync.init(db); TireSync.onChange(() => { reload().catch(() => {}); }); }
+    await reload();                     // 先从本地渲染（离线秒开）
     cleanupDrafts().catch(() => {});
-    goList();
-    hideSplash();
+    await enterAppOrAuth();             // 已登录→启动同步+主界面；未登录→登录页
     setupSW();
     try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) {}
   } catch (e) {

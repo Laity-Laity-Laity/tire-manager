@@ -1,8 +1,11 @@
-const CACHE = 'tirelog-v15';
+const CACHE = 'tirelog-v16';
 const ASSETS = [
   './index.html',
-  './styles.css?v=15',
-  './app.js?v=15',
+  './styles.css?v=17',
+  './app.js?v=17',
+  './config.js?v=17',
+  './sync.js?v=17',
+  './vendor/supabase.min.js',
   './assets/gspeed-logo.png',
   './assets/gspeed-logo-light.png',
   './manifest.json',
