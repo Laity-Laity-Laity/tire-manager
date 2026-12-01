@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" id="status-style">
+<meta name="apple-mobile-web-app-title" content="轮胎管理">
+<meta name="theme-color" content="#0B0B0C" id="theme-color">
+<title>FSAE 轮胎管理</title>
+<script>
+(function(){try{var s=localStorage.getItem('tirelog-theme');var t=s||((window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark');document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme='dark';}window.__splashStart=Date.now();})();
+</script>
+<style id="splash-critical">
+/* 启动动画：在 styles.css 加载前就渲染，堵住黑屏。颜色写死不依赖外链。 */
+html,body{background:#0B0B0C}
+[data-theme="light"] body{background:#F4F1EA}
+#splash{position:fixed;inset:0;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#0B0B0C;color:#D4A017;transition:opacity .34s ease,transform .34s ease;-webkit-transition:opacity .34s ease,transform .34s ease}
+[data-theme="light"] #splash{background:#F4F1EA;color:#B8860B}
+#splash.hide{opacity:0;transform:scale(1.025);pointer-events:none}
+.splash-tire{width:90px;height:90px;animation:splash-spin 2.6s linear infinite;filter:drop-shadow(0 0 11px rgba(212,160,23,.5));-webkit-filter:drop-shadow(0 0 11px rgba(212,160,23,.5))}
+[data-theme="light"] .splash-tire{filter:drop-shadow(0 0 8px rgba(184,134,11,.4));-webkit-filter:drop-shadow(0 0 8px rgba(184,134,11,.4))}
+@keyframes splash-spin{to{transform:rotate(360deg)}}
+@-webkit-keyframes splash-spin{to{-webkit-transform:rotate(360deg)}}
+.splash-word{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-weight:800;letter-spacing:3.5px;font-size:19px;color:inherit;margin-top:2px}
+[data-theme="light"] .splash-word{color:#1a1a1c}
+.splash-sub{font-family:ui-monospace,Menlo,monospace;font-size:10.5px;letter-spacing:1.5px;opacity:.45;color:inherit;margin-top:-6px}
+.splash-dots{display:flex;gap:7px;margin-top:6px}
+.splash-dots i{width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.3;animation:splash-bounce 1s infinite ease-in-out}
+.splash-dots i:nth-child(2){animation-delay:.15s}
+.splash-dots i:nth-child(3){animation-delay:.3s}
+@keyframes splash-bounce{0%,80%,100%{transform:translateY(0);opacity:.3}40%{transform:translateY(-6px);opacity:1}}
+@-webkit-keyframes splash-bounce{0%,80%,100%{-webkit-transform:translateY(0);opacity:.3}40%{-webkit-transform:translateY(-6px);opacity:1}}
+@media (prefers-reduced-motion:reduce){.splash-tire,.splash-dots i{animation:none!important;-webkit-animation:none!important}}
+</style>
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="styles.css?v=15">
+</head>
+<body>
+<div id="splash" aria-hidden="true">
+  <svg class="splash-tire" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-linecap="round">
+    <circle cx="50" cy="50" r="46" stroke-width="2.5" opacity=".22"/>
+    <circle cx="50" cy="50" r="37" stroke-width="6.5"/>
+    <circle cx="50" cy="50" r="12.5" fill="currentColor" stroke="none"/>
+    <g stroke-width="3.2" opacity=".85">
+      <line x1="50" y1="9" x2="50" y2="18"/><line x1="79" y1="21" x2="73" y2="27"/>
+      <line x1="91" y1="50" x2="82" y2="50"/><line x1="79" y1="79" x2="73" y2="73"/>
+      <line x1="50" y1="91" x2="50" y2="82"/><line x1="21" y1="79" x2="27" y2="73"/>
+      <line x1="9" y1="50" x2="18" y2="50"/><line x1="21" y1="21" x2="27" y2="27"/>
+    </g>
+  </svg>
+  <div class="splash-word">GSPEED</div>
+  <div class="splash-sub">TIRELOG · LOADING</div>
+  <div class="splash-dots"><i></i><i></i><i></i></div>
+</div>
+<img class="bgmark bgmark-dark" src="assets/gspeed-logo.png" alt="" aria-hidden="true">
+<img class="bgmark bgmark-light" src="assets/gspeed-logo-light.png" alt="" aria-hidden="true">
+
+<header class="appbar">
+  <button class="back" id="btn-back" hidden aria-label="返回">‹</button>
+  <div class="titles">
+    <h1 id="app-title">轮胎档案</h1>
+    <p id="app-sub">—</p>
+  </div>
+  <button class="icon-btn" id="theme-btn" type="button" aria-label="切换深浅色">
+    <svg class="i-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5 5l1.6 1.6M17.4 17.4L19 19M19 5l-1.6 1.6M6.6 17.4L5 19"/></svg>
+    <svg class="i-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.4 8.4 0 1 0 10.2 10.2Z"/></svg>
+  </button>
+</header>
+
+<main>
+  <section id="view-list" class="view">
+    <div class="ptr" id="ptr"><i></i><span>下拉刷新</span></div>    <div class="brandbar">
+      <div class="wordmark"><i></i>GSPEED</div>
+    </div>
+    <div id="banner-slot"></div>
+    <div class="search">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="搜索胎号 / 批次 / 型号" autocomplete="off">
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="list" id="tire-list"></div>
+    <div class="empty" id="empty-list" hidden>
+      <b>还没有轮胎档案</b>
+      <span>点右下角 + 建立第一套，或直接扫码建卡</span>
+    </div>
+  </section>
+
+  <section id="view-detail" class="view" hidden></section>
+
+  <section id="view-data" class="view" hidden>
+    <div id="data-banner"></div>
+    <div class="data-stat" id="data-stat"></div>
+    <div class="data-actions">
+      <button class="btn" id="btn-export">导出备份（ZIP）</button>
+      <button class="btn" id="btn-csv">导出 CSV 表格</button>
+      <div class="restore">
+        <select id="restore-mode" aria-label="恢复方式">
+          <option value="merge">合并恢复</option>
+          <option value="replace">覆盖恢复</option>
+        </select>
+        <button class="btn" id="btn-import">选择备份文件</button>
+      </div>
+      <button class="btn danger" id="btn-clear">清空本机数据</button>
+    </div>
+    <div class="tip" id="tip-storage"></div>
+    <div class="tip" id="tip-backup"></div>
+    <div class="tip">
+      <b>数据在哪里？</b><br>
+      全部存在这台手机的浏览器里，不经过任何服务器。清理 Safari 数据或删除 App 会丢失记录，赛前赛后点一次「导出备份」，文件会存到手机的"文件"App，可以再存进 iCloud Drive。
+    </div>
+    <div class="tip">
+      <b>扫码</b><br>
+      点底部扫码键对准胎侧贴纸；相机不可用时可以"从相册选"，或直接手输 F001。
+    </div>
+    <div class="brandcard">
+      <div class="bc-title">GSPEED RACING</div>
+      <div class="bc-line">吉林大学吉速方程式车队</div>
+      <div class="bc-sub">本工具为个人独立作品，用于车队轮胎数据管理演示，与车队官方无关。</div>
+    </div>
+    <p style="text-align:center;color:#4D4A44;font-size:11px;margin-top:20px;font-family:var(--mono);letter-spacing:1px">FSAE TIRELOG · V4</p>
+    <input type="file" id="import-file" accept=".zip,.json,application/zip,application/json" hidden>
+  </section>
+</main>
+
+<button class="fab" id="fab" aria-label="新建轮胎">+</button>
+
+<nav class="tabbar">
+  <span class="tab-marker" id="tab-marker" aria-hidden="true"></span>
+  <button class="tab on" id="tab-list" aria-current="page">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/></svg>
+    <span>档案</span>
+  </button>
+  <button class="tab tab-scan" id="tab-scan">
+    <span class="scan-circle">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#241a05" stroke-width="2.1" stroke-linecap="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M4 12h16"/></svg>
+    </span>
+    <span>扫码</span>
+  </button>
+  <button class="tab" id="tab-data">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/><path d="M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></svg>
+    <span>数据</span>
+  </button>
+</nav>
+
+<div class="overlay" id="overlay" hidden><div class="sheet" id="sheet"></div></div>
+
+<div class="scan-overlay" id="scan-overlay" hidden>
+  <div class="scan-top">
+    <span>扫描轮胎二维码</span>
+    <button id="scan-close" aria-label="关闭">✕</button>
+  </div>
+  <div id="qr-reader"></div>
+  <div id="qr-reader-file"></div>
+  <p class="scan-hint" id="scan-hint">把胎侧的二维码放进取景框</p>
+  <div class="scan-album"><button id="scan-album">相机不好用？从相册选一张</button></div>
+  <div class="scan-manual">
+    <input id="scan-input" placeholder="或手动输入胎号，如 F001" autocapitalize="characters" autocomplete="off">
+    <button id="scan-go">打开</button>
+  </div>
+</div>
+
+<div class="viewer" id="viewer" hidden>
+  <div class="stage"><img id="viewer-img" alt=""></div>
+  <div class="viewer-bar">
+    <button id="viewer-del" class="danger">删除照片</button>
+    <button id="viewer-close">关闭</button>
+  </div>
+</div>
+
+<div class="sw-bar" id="sw-bar" hidden>
+  <span class="grow">发现新版本，刷新后生效</span>
+  <button id="sw-reload">刷新</button>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="confirm-overlay" id="confirm-overlay" hidden>
+  <div class="confirm-card">
+    <p id="confirm-msg"></p>
+    <div class="confirm-actions">
+      <button type="button" id="confirm-cancel">取消</button>
+      <button type="button" id="confirm-ok" class="primary">确认</button>
+    </div>
+  </div>
+</div>
+
+<div class="boot-error" id="boot-error" hidden>
+  <h2>存储无法打开</h2>
+  <p>本机浏览器拒绝了这个页面的数据库访问，常见原因是关闭了网站数据、开启了无痕浏览，或存储空间已满。请用常规 Safari 窗口打开，并确认未开启无痕模式。</p>
+  <code id="boot-msg"></code>
+</div>
+
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/html5-qrcode.min.js"></script>
+<script src="app.js?v=15"></script>
+</body>
+</html>
